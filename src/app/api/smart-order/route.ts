@@ -8,6 +8,9 @@ interface SmartOrderRequestBody {
   mealType?: string;
   imageBase64?: string;
   imageMimeType?: string;
+  fileBase64?: string;
+  mimeType?: string;
+  fileName?: string;
 }
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
@@ -44,16 +47,18 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as SmartOrderRequestBody;
     const rawPrompt = body.prompt?.trim() ?? "";
-    const normalizedMime = body.imageMimeType?.toLowerCase().trim() ?? "";
-    const cleanBase64 = body.imageBase64
-      ? normalizeBase64(body.imageBase64)
-      : "";
+
+    const rawBase64 = body.imageBase64 ?? body.fileBase64 ?? "";
+    const rawMime = body.imageMimeType ?? body.mimeType ?? "";
+
+    const normalizedMime = rawMime.toLowerCase().trim();
+    const cleanBase64 = rawBase64 ? normalizeBase64(rawBase64) : "";
 
     const hasImage = Boolean(cleanBase64 && normalizedMime);
 
     if (hasImage && !ALLOWED_IMAGE_MIME_TYPES.has(normalizedMime)) {
       return NextResponse.json(
-        { error: "صيغة الصورة غير مدعومة. استخدم JPG أو PNG أو WEBP." },
+        { error: "صيغة الملف غير مدعومة حالياً. استخدم JPG أو PNG أو WEBP." },
         { status: 400 }
       );
     }
@@ -92,7 +97,7 @@ export async function POST(req: NextRequest) {
     }
 
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      `[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$){apiKey}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
