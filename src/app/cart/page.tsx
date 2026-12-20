@@ -8,6 +8,7 @@ import {
   SMART_CART_STORAGE_KEY,
   type StoredCartLine,
 } from "@/lib/smart-order-cart";
+import { appendOrder, type PaymentStatus } from "@/lib/orders-storage";
 
 type CartLine = StoredCartLine;
 
@@ -46,6 +47,7 @@ const VAT_RATE = 0.15;
 export default function UnifiedCartPage() {
   const [lines, setLines] = useState<CartLine[]>(INITIAL_CART);
   const [hydrated, setHydrated] = useState(false);
+  const [facilityName, setFacilityName] = useState("كوفي نهله");
   const [invoiceMode, setInvoiceMode] = useState<"unified" | "per_supplier">(
     "unified"
   );
@@ -122,7 +124,34 @@ export default function UnifiedCartPage() {
 
   function handleConfirmOrder() {
     const id = `ORD-${Math.floor(100000 + Math.random() * 900000)}`;
+    const paymentLabel: PaymentStatus =
+      paymentMethod === "net30"
+        ? "آجل 30 يوم"
+        : paymentMethod === "net60"
+          ? "آجل 60 يوم"
+          : "مدفوع";
+
+    const dueDate =
+      paymentMethod === "net30"
+        ? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+        : paymentMethod === "net60"
+          ? new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10)
+          : "مكتمل";
+
+    appendOrder({
+      id,
+      facility: facilityName.trim() || "منشأة معتمدة",
+      district: "المدينة المنورة",
+      suppliersCount: groupedBySupplier.length,
+      totalSar: Math.round(totalWithVat),
+      payment: paymentLabel,
+      status: "قيد التجهيز",
+      contractType: paymentMethod === "transfer" ? "طلب فوري" : "عقد إعاشة موسمي",
+      dueDate,
+    });
+
     setConfirmedOrderId(id);
+    setLines([]);
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(SMART_CART_STORAGE_KEY);
     }
@@ -142,16 +171,16 @@ export default function UnifiedCartPage() {
 
         <div className="flex flex-wrap gap-2">
           <Link
+            href="/dashboard/orders"
+            className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
+          >
+            لوحة الطلبات
+          </Link>
+          <Link
             href="/smart-order"
             className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
           >
             إضافة عبر المساعد الذكي
-          </Link>
-          <Link
-            href="/catering"
-            className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
-          >
-            بوابة الإعاشة
           </Link>
         </div>
       </div>
@@ -159,17 +188,24 @@ export default function UnifiedCartPage() {
       {confirmedOrderId && (
         <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span className="font-bold">تم اعتماد الطلب بنجاح:</span>{" "}
-            {confirmedOrderId} — نظام الفوترة:{" "}
-            {invoiceMode === "unified" ? "فاتورة ضريبية موحدة" : "فواتير فرعية لكل مورد"}
+            <span className="font-bold">تم اعتماد الطلب وحفظه في اللوحة:</span>{" "}
+            {confirmedOrderId}
           </div>
-          <button
-            type="button"
-            onClick={() => setConfirmedOrderId(null)}
-            className="rounded border border-emerald-700 px-3 py-1 text-xs font-medium"
-          >
-            إغلاق
-          </button>
+          <div className="flex gap-2">
+            <Link
+              href="/dashboard/orders"
+              className="rounded bg-emerald-700 px-3 py-1 text-xs font-medium text-white"
+            >
+              عرض في لوحة الطلبات
+            </Link>
+            <button
+              type="button"
+              onClick={() => setConfirmedOrderId(null)}
+              className="rounded border border-emerald-700 px-3 py-1 text-xs font-medium"
+            >
+              إغلاق
+            </button>
+          </div>
         </div>
       )}
 
@@ -304,6 +340,18 @@ export default function UnifiedCartPage() {
 
         <aside className="rounded-xl border p-5 space-y-4 h-fit">
           <h2 className="text-lg font-bold">ملخص الفاتورة</h2>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-neutral-600">
+              اسم المنشأة / المطبخ
+            </label>
+            <input
+              type="text"
+              value={facilityName}
+              onChange={(e) => setFacilityName(e.target.value)}
+              className="w-full rounded-lg border px-3 py-2 text-sm"
+            />
+          </div>
 
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
