@@ -1,11 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import type { SmartOrderResponse } from "@/types/smart-order";
+import {
+  mapSmartItemsToCartLines,
+  saveSmartCartLines,
+} from "@/lib/smart-order-cart";
 
 type OrderItem = SmartOrderResponse["items"][number];
 
 export default function SmartOrderPage() {
+  const router = useRouter();
   const [mode, setMode] = useState<"text" | "catering">("text");
   const [prompt, setPrompt] = useState("");
   const [mealsCount, setMealsCount] = useState<string>("500");
@@ -64,6 +70,13 @@ export default function SmartOrderPage() {
 
   function removeItem(index: number) {
     setItems((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleMoveToCart() {
+    if (items.length === 0) return;
+    const mapped = mapSmartItemsToCartLines(items);
+    saveSmartCartLines(mapped);
+    router.push("/cart");
   }
 
   return (
@@ -195,49 +208,59 @@ export default function SmartOrderPage() {
               ستظهر الأصناف هنا بعد توليد الطلب.
             </p>
           ) : (
-            <div className="space-y-2">
-              {items.map((item, idx) => (
-                <div
-                  key={`${item.searchQuery}-${idx}`}
-                  className="flex items-center justify-between gap-3 rounded-lg border p-3"
-                >
-                  <div>
-                    <p className="text-sm font-medium">{item.searchQuery}</p>
-                    <p className="text-xs text-neutral-500">
-                      {item.unit} • {item.category}
-                      {item.notes ? ` — ${item.notes}` : ""}
-                    </p>
-                  </div>
+            <>
+              <div className="space-y-2">
+                {items.map((item, idx) => (
+                  <div
+                    key={`${item.searchQuery}-${idx}`}
+                    className="flex items-center justify-between gap-3 rounded-lg border p-3"
+                  >
+                    <div>
+                      <p className="text-sm font-medium">{item.searchQuery}</p>
+                      <p className="text-xs text-neutral-500">
+                        {item.unit} • {item.category}
+                        {item.notes ? ` — ${item.notes}` : ""}
+                      </p>
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => updateQty(idx, -1)}
-                      className="h-7 w-7 rounded border text-sm"
-                    >
-                      -
-                    </button>
-                    <span className="min-w-8 text-center text-sm font-semibold">
-                      {item.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => updateQty(idx, 1)}
-                      className="h-7 w-7 rounded border text-sm"
-                    >
-                      +
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeItem(idx)}
-                      className="px-2 text-xs text-red-600"
-                    >
-                      حذف
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => updateQty(idx, -1)}
+                        className="h-7 w-7 rounded border text-sm"
+                      >
+                        -
+                      </button>
+                      <span className="min-w-8 text-center text-sm font-semibold">
+                        {item.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateQty(idx, 1)}
+                        className="h-7 w-7 rounded border text-sm"
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeItem(idx)}
+                        className="px-2 text-xs text-red-600"
+                      >
+                        حذف
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleMoveToCart}
+                className="w-full rounded-lg bg-emerald-700 py-2.5 text-sm font-medium text-white hover:bg-emerald-800"
+              >
+                نقل الأصناف إلى السلة المجمعة ({items.length})
+              </button>
+            </>
           )}
         </section>
       </div>
