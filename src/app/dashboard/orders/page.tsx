@@ -1,63 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-
-type OrderStatus = "قيد التجهيز" | "في الطريق (سلسلة تبريد)" | "تم التوريد";
-type PaymentStatus = "آجل 30 يوم" | "آجل 60 يوم" | "مدفوع";
-
-interface B2BOrder {
-  id: string;
-  facility: string;
-  district: string;
-  suppliersCount: number;
-  totalSar: number;
-  payment: PaymentStatus;
-  status: OrderStatus;
-  contractType: "عقد إعاشة موسمي" | "توريد أسبوعي" | "طلب فوري";
-  dueDate: string;
-}
-
-const INITIAL_ORDERS: B2BOrder[] = [
-  {
-    id: "ORD-849210",
-    facility: "مطبخ إعاشة طيبة المركزية",
-    district: "المدينة المنورة - طريق ينبع",
-    suppliersCount: 3,
-    totalSar: 14850,
-    payment: "آجل 30 يوم",
-    status: "في الطريق (سلسلة تبريد)",
-    contractType: "عقد إعاشة موسمي",
-    dueDate: "2026-01-20",
-  },
-  {
-    id: "ORD-849188",
-    facility: "كوفي نهله (إطلالة جبل أحد)",
-    district: "المدينة المنورة",
-    suppliersCount: 2,
-    totalSar: 3420,
-    payment: "مدفوع",
-    status: "تم التوريد",
-    contractType: "توريد أسبوعي",
-    dueDate: "مكتمل",
-  },
-  {
-    id: "ORD-849154",
-    facility: "مقهى جلسة غير",
-    district: "المدينة المنورة",
-    suppliersCount: 2,
-    totalSar: 6150,
-    payment: "آجل 60 يوم",
-    status: "قيد التجهيز",
-    contractType: "عقد إعاشة موسمي",
-    dueDate: "2026-02-19",
-  },
-];
+import {
+  loadOrders,
+  saveOrders,
+  type B2BOrder,
+  type OrderStatus,
+} from "@/lib/orders-storage";
 
 export default function OrdersDashboardPage() {
-  const [orders, setOrders] = useState<B2BOrder[]>(INITIAL_ORDERS);
+  const [orders, setOrders] = useState<B2BOrder[]>([]);
   const [filterStatus, setFilterStatus] = useState<string>("الكل");
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    setOrders(loadOrders());
+  }, []);
 
   const filtered = useMemo(() => {
     return orders.filter((o) => {
@@ -87,13 +46,15 @@ export default function OrdersDashboardPage() {
       "في الطريق (سلسلة تبريد)",
       "تم التوريد",
     ];
-    setOrders((prev) =>
-      prev.map((o) => {
+    setOrders((prev) => {
+      const next = prev.map((o) => {
         if (o.id !== id) return o;
         const nextIdx = (cycle.indexOf(o.status) + 1) % cycle.length;
         return { ...o, status: cycle[nextIdx] };
-      })
-    );
+      });
+      saveOrders(next);
+      return next;
+    });
   }
 
   return (
