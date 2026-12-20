@@ -6,16 +6,19 @@ interface SmartOrderRequestBody {
   prompt?: string;
   mealsCount?: number;
   mealType?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as SmartOrderRequestBody;
     const rawPrompt = body.prompt?.trim() ?? "";
+    const hasImage = Boolean(body.imageBase64 && body.imageMimeType);
 
-    if (!rawPrompt && !body.mealsCount) {
+    if (!rawPrompt && !body.mealsCount && !hasImage) {
       return NextResponse.json(
-        { error: "أدخل نص الطلب أو عدد وجبات الإعاشة." },
+        { error: "أدخل نص الطلب أو عدد وجبات الإعاشة أو ارفع صورة قائمة." },
         { status: 400 }
       );
     }
@@ -28,9 +31,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userMessage = body.mealsCount
+    const textPart = body.mealsCount
       ? `احسب طلب مطبخ إعاشة لعدد ${body.mealsCount} وجبة (${body.mealType || "أرز ودجاج"}). ${rawPrompt}`
-      : rawPrompt;
+      : rawPrompt || "استخرج الأصناف والكميات والوحدات من الصورة المرفقة.";
+
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    > = [{ text: textPart }];
+
+    if (hasImage && body.imageBase64 && body.imageMimeType) {
+      parts.push({
+        inlineData: {
+          mimeType: body.imageMimeType,
+          data: body.imageBase64,
+        },
+      });
+    }
 
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
@@ -44,7 +61,7 @@ export async function POST(req: NextRequest) {
           contents: [
             {
               role: "user",
-              parts: [{ text: userMessage }],
+              parts,
             },
           ],
           generationConfig: {
