@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Boxes,
   Building2,
@@ -10,6 +11,7 @@ import {
   Sparkles,
   TrendingUp,
 } from "lucide-react";
+import MadinahCatalogBrowser from "@/components/MadinahCatalogBrowser";
 import PurchaseOrdersAndDelivery from "@/components/PurchaseOrdersAndDelivery";
 import {
   CatalogItem,
@@ -110,7 +112,10 @@ export default function MeerzadDashboardPage() {
   };
 
   return (
-    <main className="min-h-screen bg-[#07090e] text-zinc-100 px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+    <main
+      dir="rtl"
+      className="min-h-screen bg-[#07090e] text-zinc-100 px-4 sm:px-6 lg:px-8 py-6 sm:py-8"
+    >
       <div className="mx-auto max-w-7xl space-y-6">
         {toastMessage && (
           <div className="fixed bottom-5 left-5 z-50 rounded-2xl border border-emerald-500/40 bg-zinc-900/95 px-4 py-3 text-xs sm:text-sm font-medium text-emerald-300 shadow-2xl">
@@ -134,6 +139,26 @@ export default function MeerzadDashboardPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
+              <Link
+                href="/smart-order"
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 transition"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>الطلب الذكي / صورة</span>
+              </Link>
+              <Link
+                href="/cart"
+                className="rounded-2xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2 text-xs font-semibold text-zinc-100 hover:border-zinc-500 transition"
+              >
+                السلة المجمعة
+              </Link>
+              <Link
+                href="/dashboard/orders"
+                className="rounded-2xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2 text-xs font-semibold text-zinc-100 hover:border-zinc-500 transition"
+              >
+                سجل الطلبات
+              </Link>
+
               <div className="flex items-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2 text-xs">
                 <Building2 className="h-4 w-4 text-amber-400" />
                 <select
@@ -237,6 +262,8 @@ export default function MeerzadDashboardPage() {
           </div>
         </section>
 
+        <MadinahCatalogBrowser />
+
         <section className="rounded-3xl border border-zinc-800/90 bg-[#0d1017] p-5 sm:p-6 shadow-2xl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-5 border-b border-zinc-800/80">
             <div>
@@ -249,7 +276,10 @@ export default function MeerzadDashboardPage() {
               </h2>
             </div>
             <span className="text-xs text-zinc-400">
-              الفرع المحدد: <strong className="text-zinc-200">{BRANCH_OPTIONS[selectedBranchIdx]?.name}</strong>
+              الفرع المحدد:{" "}
+              <strong className="text-zinc-200">
+                {BRANCH_OPTIONS[selectedBranchIdx]?.name}
+              </strong>
             </span>
           </div>
 
@@ -282,7 +312,8 @@ export default function MeerzadDashboardPage() {
                         سعر الوحدة: {formatSar(item.unitPriceSar)} ({item.unit})
                       </span>
                       <span className="rounded-lg bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 text-amber-300">
-                        المخزون يكفي: {item.stockDaysLeft} {item.stockDaysLeft === 1 ? "يوم" : "أيام"}
+                        المخزون يكفي: {item.stockDaysLeft}{" "}
+                        {item.stockDaysLeft === 1 ? "يوم" : "أيام"}
                       </span>
                     </div>
                   </div>
