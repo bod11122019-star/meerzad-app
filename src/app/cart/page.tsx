@@ -1,17 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import {
+  loadSmartCartLines,
+  saveSmartCartLines,
+  SMART_CART_STORAGE_KEY,
+  type StoredCartLine,
+} from "@/lib/smart-order-cart";
 
-interface CartLine {
-  id: string;
-  supplier: string;
-  supplierMinOrder: number;
-  name: string;
-  unit: string;
-  unitPrice: number;
-  qty: number;
-}
+type CartLine = StoredCartLine;
 
 const INITIAL_CART: CartLine[] = [
   {
@@ -47,6 +45,7 @@ const VAT_RATE = 0.15;
 
 export default function UnifiedCartPage() {
   const [lines, setLines] = useState<CartLine[]>(INITIAL_CART);
+  const [hydrated, setHydrated] = useState(false);
   const [invoiceMode, setInvoiceMode] = useState<"unified" | "per_supplier">(
     "unified"
   );
@@ -54,6 +53,19 @@ export default function UnifiedCartPage() {
     "transfer" | "net30" | "net60"
   >("net30");
   const [confirmedOrderId, setConfirmedOrderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const saved = loadSmartCartLines();
+    if (saved) {
+      setLines(saved);
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveSmartCartLines(lines);
+  }, [lines, hydrated]);
 
   const groupedBySupplier = useMemo(() => {
     const map = new Map<
@@ -103,9 +115,17 @@ export default function UnifiedCartPage() {
     setLines((prev) => prev.filter((l) => l.id !== id));
   }
 
+  function handleRestoreDemoCart() {
+    setLines(INITIAL_CART);
+    saveSmartCartLines(INITIAL_CART);
+  }
+
   function handleConfirmOrder() {
     const id = `ORD-${Math.floor(100000 + Math.random() * 900000)}`;
     setConfirmedOrderId(id);
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(SMART_CART_STORAGE_KEY);
+    }
   }
 
   return (
@@ -184,8 +204,15 @@ export default function UnifiedCartPage() {
           </div>
 
           {groupedBySupplier.length === 0 ? (
-            <div className="rounded-xl border p-10 text-center text-sm text-neutral-500">
-              السلة فارغة حالياً.
+            <div className="rounded-xl border p-10 text-center text-sm text-neutral-500 space-y-3">
+              <p>السلة فارغة حالياً.</p>
+              <button
+                type="button"
+                onClick={handleRestoreDemoCart}
+                className="rounded-lg border px-4 py-2 text-xs font-medium text-neutral-800 hover:bg-neutral-50"
+              >
+                استعادة سلة الإعاشة التجريبية
+              </button>
             </div>
           ) : (
             groupedBySupplier.map((group) => {
