@@ -10,11 +10,53 @@ interface SmartOrderRequestBody {
   imageMimeType?: string;
 }
 
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
+
+function normalizeBase64(input: string): string {
+  const trimmed = input.trim();
+  const commaIdx = trimmed.indexOf(",");
+  return trimmed.startsWith("data:") && commaIdx !== -1
+    ? trimmed.slice(commaIdx + 1)
+    : trimmed;
+}
+
+function extractJsonObject(raw: string): string {
+  const cleaned = raw
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    return cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  return cleaned;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as SmartOrderRequestBody;
     const rawPrompt = body.prompt?.trim() ?? "";
-    const hasImage = Boolean(body.imageBase64 && body.imageMimeType);
+    const normalizedMime = body.imageMimeType?.toLowerCase().trim() ?? "";
+    const cleanBase64 = body.imageBase64
+      ? normalizeBase64(body.imageBase64)
+      : "";
+
+    const hasImage = Boolean(cleanBase64 && normalizedMime);
+
+    if (hasImage && !ALLOWED_IMAGE_MIME_TYPES.has(normalizedMime)) {
+      return NextResponse.json(
+        { error: "صيغة الصورة غير مدعومة. استخدم JPG أو PNG أو WEBP." },
+        { status: 400 }
+      );
+    }
 
     if (!rawPrompt && !body.mealsCount && !hasImage) {
       return NextResponse.json(
@@ -40,11 +82,11 @@ export async function POST(req: NextRequest) {
       | { inlineData: { mimeType: string; data: string } }
     > = [{ text: textPart }];
 
-    if (hasImage && body.imageBase64 && body.imageMimeType) {
+    if (hasImage) {
       parts.push({
         inlineData: {
-          mimeType: body.imageMimeType,
-          data: body.imageBase64,
+          mimeType: normalizedMime === "image/jpg" ? "image/jpeg" : normalizedMime,
+          data: cleanBase64,
         },
       });
     }
@@ -91,7 +133,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const parsed = JSON.parse(textOutput) as SmartOrderResponse;
+    const parsed = JSON.parse(extractJsonObject(textOutput)) as SmartOrderResponse;
     return NextResponse.json(parsed, { status: 200 });
   } catch (error) {
     console.error("smart-order error:", error);
