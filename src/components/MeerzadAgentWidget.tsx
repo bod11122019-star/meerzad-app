@@ -36,6 +36,13 @@ const QUICK_PROMPTS = [
   'وش العروض والمخزون القليل؟',
 ];
 
+const WELCOME_MESSAGE: Message = {
+  id: 'welcome-1',
+  role: 'assistant',
+  content:
+    'هلا بك في مساعد ميرزاد الذكي! اسألني بالعربي أو الإنجليزي عن الأصناف، الأسعار، العروض، أو أوامر الشراء.\nWelcome to Meerzad AI! Ask in Arabic or English about prices, offers, or orders.',
+};
+
 function renderSafePlainText(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, '')
@@ -144,21 +151,26 @@ export default function MeerzadAgentWidget({
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [appliedMessageIds, setAppliedMessageIds] = useState<Record<string, boolean>>({});
   const [liveSnapshot, setLiveSnapshot] = useState<PlatformSnapshot>(() =>
     collectLiveSnapshot(snapshot, catalog, purchaseOrders, offers)
   );
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome-1',
-      role: 'assistant',
-      content:
-        'هلا بك في مساعد ميرزاد الذكي! اسألني بالعربي أو الإنجليزي عن الأصناف، الأسعار، العروض، أو أوامر الشراء.\nWelcome to Meerzad AI! Ask in Arabic or English about prices, offers, or orders.',
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);
 
   useEffect(() => {
     setLiveSnapshot(collectLiveSnapshot(snapshot, catalog, purchaseOrders, offers));
   }, [snapshot, catalog, purchaseOrders, offers, isOpen]);
+
+  function handleResetChat() {
+    setMessages([WELCOME_MESSAGE]);
+    setAppliedMessageIds({});
+  }
+
+  function handleApplyDraft(msgId: string, draft: DraftPurchaseOrder) {
+    if (!onApplyDraftOrder) return;
+    onApplyDraftOrder(draft);
+    setAppliedMessageIds((prev) => ({ ...prev, [msgId]: true }));
+  }
 
   async function sendMessage(textToSend: string) {
     const cleanText = sanitizePlainText(textToSend, 500);
@@ -231,7 +243,7 @@ export default function MeerzadAgentWidget({
   return (
     <div
       dir="rtl"
-      className="fixed bottom-5 left-5 z-50 flex flex-col items-start font-sans"
+      className="fixed bottom-5 left-5 z-[60] flex flex-col items-start font-sans"
     >
       {isOpen && (
         <div className="animate-meerzad-pop mb-3 flex h-[500px] w-[385px] max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-2xl border border-amber-400/50 bg-slate-950 text-slate-50 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-emerald-400/20">
@@ -244,14 +256,23 @@ export default function MeerzadAgentWidget({
                 المدينة المنورة • {liveSnapshot.catalog?.length ?? 0} صنف متاح
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              aria-label="إغلاق المساعد"
-              className="rounded-lg border border-slate-700 bg-slate-900/80 px-2.5 py-1 text-xs font-bold text-slate-300 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200"
-            >
-              ✕
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleResetChat}
+                className="rounded-lg border border-slate-700 bg-slate-900/80 px-2 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200 cursor-pointer"
+              >
+                مسح
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                aria-label="إغلاق المساعد"
+                className="rounded-lg border border-slate-700 bg-slate-900/80 px-2.5 py-1 text-xs font-bold text-slate-300 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
           </div>
 
           <div className="flex gap-1.5 overflow-x-auto border-b border-slate-800 bg-slate-900/70 px-3 py-2">
@@ -261,7 +282,7 @@ export default function MeerzadAgentWidget({
                 type="button"
                 onClick={() => void sendMessage(prompt)}
                 disabled={isLoading}
-                className="shrink-0 rounded-full border border-amber-400/35 bg-amber-500/10 px-3 py-1 text-[11px] font-semibold text-amber-200 transition hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-emerald-200 disabled:opacity-50"
+                className="shrink-0 rounded-full border border-amber-400/35 bg-amber-500/10 px-3 py-1 text-[11px] font-semibold text-amber-200 transition hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-emerald-200 disabled:opacity-50 cursor-pointer"
               >
                 {prompt}
               </button>
@@ -271,6 +292,8 @@ export default function MeerzadAgentWidget({
           <div className="flex-1 space-y-3 overflow-y-auto bg-gradient-to-b from-slate-950 via-slate-950 to-slate-900/90 px-3.5 py-3.5 text-[13px] leading-[1.7] tracking-[0.01em]">
             {messages.map((msg) => {
               const msgDir = getTextDirection(msg.content);
+              const isApplied = Boolean(appliedMessageIds[msg.id]);
+
               return (
                 <div
                   key={msg.id}
@@ -292,10 +315,17 @@ export default function MeerzadAgentWidget({
                   {msg.draftOrder && onApplyDraftOrder && (
                     <button
                       type="button"
-                      onClick={() => onApplyDraftOrder(msg.draftOrder!)}
-                      className="mt-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+                      disabled={isApplied}
+                      onClick={() => handleApplyDraft(msg.id, msg.draftOrder!)}
+                      className={`mt-1.5 rounded-lg border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                        isApplied
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400 cursor-default'
+                          : 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                      }`}
                     >
-                      نقل المسودة إلى أوامر الشراء
+                      {isApplied
+                        ? 'تم نقل المسودة ✓'
+                        : 'نقل المسودة إلى أوامر الشراء'}
                     </button>
                   )}
                 </div>
@@ -326,7 +356,7 @@ export default function MeerzadAgentWidget({
             <button
               type="submit"
               disabled={isLoading || !input.trim()}
-              className="rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow transition hover:from-amber-300 hover:to-amber-400 disabled:opacity-40"
+              className="rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow transition hover:from-amber-300 hover:to-amber-400 disabled:opacity-40 cursor-pointer"
             >
               إرسال
             </button>
@@ -337,7 +367,7 @@ export default function MeerzadAgentWidget({
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="animate-meerzad-glow flex items-center gap-2 rounded-full border border-amber-300/70 bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950 px-4 py-3 text-xs font-extrabold text-amber-300 shadow-[0_10px_30px_rgba(245,158,11,0.25)] transition hover:scale-105 hover:border-emerald-300/80 hover:text-emerald-200"
+        className="animate-meerzad-glow flex items-center gap-2 rounded-full border border-amber-300/70 bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950 px-4 py-3 text-xs font-extrabold text-amber-300 shadow-[0_10px_30px_rgba(245,158,11,0.25)] transition hover:scale-105 hover:border-emerald-300/80 hover:text-emerald-200 cursor-pointer"
       >
         <span className="text-emerald-300">✦</span>
         <span>{isOpen ? 'إغلاق المساعد' : 'مساعد ميرزاد'}</span>
