@@ -307,10 +307,11 @@ export async function POST(req: NextRequest) {
       ? parsed.extractedItems
       : Array.isArray(parsed.items)
         ? parsed.items.map((item) => ({
-            name: item.name,
+            name: item.searchQuery,
             quantity: item.quantity,
             unit: item.unit,
             invoiceUnitPrice: item.price,
+            notes: item.notes,
           }))
         : [];
 
