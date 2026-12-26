@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { inflateRawSync } from "zlib";
 import { SMART_ORDER_SYSTEM_PROMPT } from "@/lib/prompts/smart-order";
 import type { SmartOrderResponse } from "@/types/smart-order";
 
@@ -13,11 +14,19 @@ interface SmartOrderRequestBody {
   fileName?: string;
 }
 
+const MAX_FILE_BYTES = 8 * 1024 * 1024; // 8 MB
+const MAX_DOCX_TEXT_CHARS = 35_000;
+
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/jpeg",
   "image/jpg",
   "image/png",
   "image/webp",
+]);
+
+const DOCX_MIME_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/msword",
 ]);
 
 function normalizeBase64(input: string): string {
@@ -26,6 +35,85 @@ function normalizeBase64(input: string): string {
   return trimmed.startsWith("data:") && commaIdx !== -1
     ? trimmed.slice(commaIdx + 1)
     : trimmed;
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+}
+
+/**
+ * يستخرج النصوص والجداول من ملف DOCX (ZIP) بدون حزم خارجية.
+ */
+function extractDocxText(buffer: Buffer): string {
+  const entries = new Map<string, Buffer>();
+  let offset = 0;
+
+  while (offset + 30 <= buffer.length) {
+    const signature = buffer.readUInt32LE(offset);
+    if (signature !== 0x04034b50) break;
+
+    const compressionMethod = buffer.readUInt16LE(offset + 8);
+    const compressedSize = buffer.readUInt32LE(offset + 18);
+    const fileNameLength = buffer.readUInt16LE(offset + 26);
+    const extraFieldLength = buffer.readUInt16LE(offset + 28);
+
+    const nameStart = offset + 30;
+    const nameEnd = nameStart + fileNameLength;
+    const dataStart = nameEnd + extraFieldLength;
+    const dataEnd = dataStart + compressedSize;
+
+    if (dataEnd > buffer.length) break;
+
+    const fileName = buffer.subarray(nameStart, nameEnd).toString("utf8");
+    const rawData = buffer.subarray(dataStart, dataEnd);
+
+    if (
+      fileName === "word/document.xml" ||
+      /^word\/header\d*\.xml$/.test(fileName) ||
+      /^word\/footer\d*\.xml$/.test(fileName)
+    ) {
+      try {
+        const content =
+          compressionMethod === 0
+            ? rawData
+            : compressionMethod === 8
+              ? inflateRawSync(rawData)
+              : null;
+        if (content) entries.set(fileName, content);
+      } catch {
+        // تجاهل إدخال تالف في الأرشيف
+      }
+    }
+
+    offset = dataEnd;
+  }
+
+  const docXml = entries.get("word/document.xml")?.toString("utf8") ?? "";
+  if (!docXml) return "";
+
+  const withBreaks = docXml
+    .replace(/<w:tab\s*\/?>/g, " | ")
+    .replace(/<w:br\s*\/?>/g, "\n")
+    .replace(/<\/w:tc>/g, " | ")
+    .replace(/<\/w:tr>/g, "\n")
+    .replace(/<\/w:p>/g, "\n");
+
+  const stripped = decodeXmlEntities(withBreaks.replace(/<[^>]+>/g, " "));
+  return stripped
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, MAX_DOCX_TEXT_CHARS);
 }
 
 function extractJsonObject(raw: string): string {
@@ -48,24 +136,70 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as SmartOrderRequestBody;
     const rawPrompt = body.prompt?.trim() ?? "";
 
-    const rawBase64 = body.imageBase64 ?? body.fileBase64 ?? "";
-    const rawMime = body.imageMimeType ?? body.mimeType ?? "";
+    const rawBase64 = body.fileBase64 ?? body.imageBase64 ?? "";
+    const rawMime = (body.mimeType ?? body.imageMimeType ?? "")
+      .toLowerCase()
+      .trim();
+    const fileName = (body.fileName ?? "").toLowerCase().trim();
 
-    const normalizedMime = rawMime.toLowerCase().trim();
     const cleanBase64 = rawBase64 ? normalizeBase64(rawBase64) : "";
+    const hasFile = Boolean(cleanBase64);
 
-    const hasImage = Boolean(cleanBase64 && normalizedMime);
+    let fileBuffer: Buffer | null = null;
+    if (hasFile) {
+      fileBuffer = Buffer.from(cleanBase64, "base64");
+      if (!fileBuffer.length) {
+        return NextResponse.json(
+          { error: "الملف المرفق فارغ أو تالف." },
+          { status: 400 }
+        );
+      }
+      if (fileBuffer.byteLength > MAX_FILE_BYTES) {
+        return NextResponse.json(
+          { error: "حجم الملف يتجاوز الحد الأقصى المسموح (8 ميجابايت)." },
+          { status: 400 }
+        );
+      }
+    }
 
-    if (hasImage && !ALLOWED_IMAGE_MIME_TYPES.has(normalizedMime)) {
+    const isPdf =
+      rawMime === "application/pdf" || fileName.endsWith(".pdf");
+    const isDocx =
+      DOCX_MIME_TYPES.has(rawMime) || fileName.endsWith(".docx");
+    const isImage =
+      ALLOWED_IMAGE_MIME_TYPES.has(rawMime) ||
+      /\.(jpe?g|png|webp)$/.test(fileName);
+
+    if (hasFile && !isPdf && !isDocx && !isImage) {
       return NextResponse.json(
-        { error: "صيغة الملف غير مدعومة حالياً. استخدم JPG أو PNG أو WEBP." },
+        {
+          error:
+            "صيغة الملف غير مدعومة. استخدم JPG أو PNG أو WEBP أو PDF أو Word (DOCX).",
+        },
         { status: 400 }
       );
     }
 
-    if (!rawPrompt && !body.mealsCount && !hasImage) {
+    let docxExtractedText = "";
+    if (hasFile && isDocx && fileBuffer) {
+      docxExtractedText = extractDocxText(fileBuffer);
+      if (!docxExtractedText) {
+        return NextResponse.json(
+          {
+            error:
+              "تعذر قراءة نص ملف Word (DOCX). تأكد أنه غير محمي بكلمة مرور أو احفظه كـ PDF.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (!rawPrompt && !body.mealsCount && !hasFile) {
       return NextResponse.json(
-        { error: "أدخل نص الطلب أو عدد وجبات الإعاشة أو ارفع صورة قائمة." },
+        {
+          error:
+            "أدخل نص الطلب أو عدد وجبات الإعاشة أو ارفع صورة/PDF/Word للقائمة.",
+        },
         { status: 400 }
       );
     }
@@ -78,46 +212,64 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const textPart = body.mealsCount
+    const auditInstruction =
+      "دقق الملف المرفق محاسبياً وفنياً: تحقق من وضوح الأرقام، تطابق (الكمية × السعر) إن وجد، ضريبة القيمة المضافة 15%، أي أصناف ناقصة أو غير مقروءة، وأدرج ملاحظات التدقيق والتحذيرات في الحقول المناسبة داخل JSON.";
+
+    const baseText = body.mealsCount
       ? `احسب طلب مطبخ إعاشة لعدد ${body.mealsCount} وجبة (${body.mealType || "أرز ودجاج"}). ${rawPrompt}`
-      : rawPrompt || "استخرج الأصناف والكميات والوحدات من الصورة المرفقة.";
+      : rawPrompt ||
+        "استخرج الأصناف والكميات والوحدات من الملف المرفق ودققها.";
+
+    const finalText = docxExtractedText
+      ? `${baseText}\n\n${auditInstruction}\n\nمحتوى ملف Word (${body.fileName || "document.docx"}):\n${docxExtractedText}`
+      : hasFile
+        ? `${baseText}\n\n${auditInstruction}`
+        : baseText;
 
     const parts: Array<
       | { text: string }
       | { inlineData: { mimeType: string; data: string } }
-    > = [{ text: textPart }];
+    > = [{ text: finalText }];
 
-    if (hasImage) {
+    if (hasFile && isImage) {
+      const imageMime =
+        rawMime === "image/jpg" || !rawMime ? "image/jpeg" : rawMime;
       parts.push({
         inlineData: {
-          mimeType: normalizedMime === "image/jpg" ? "image/jpeg" : normalizedMime,
+          mimeType: imageMime,
+          data: cleanBase64,
+        },
+      });
+    } else if (hasFile && isPdf) {
+      parts.push({
+        inlineData: {
+          mimeType: "application/pdf",
           data: cleanBase64,
         },
       });
     }
 
-    const response = await fetch(
-      `[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$){apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          system_instruction: {
-            parts: [{ text: SMART_ORDER_SYSTEM_PROMPT }],
+    const geminiUrl = `[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$){encodeURIComponent(apiKey)}`;
+
+    const response = await fetch(geminiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system_instruction: {
+          parts: [{ text: SMART_ORDER_SYSTEM_PROMPT }],
+        },
+        contents: [
+          {
+            role: "user",
+            parts,
           },
-          contents: [
-            {
-              role: "user",
-              parts,
-            },
-          ],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.2,
-          },
-        }),
-      }
-    );
+        ],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+        },
+      }),
+    });
 
     if (!response.ok) {
       const errText = await response.text();
@@ -138,8 +290,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const parsed = JSON.parse(extractJsonObject(textOutput)) as SmartOrderResponse;
-    return NextResponse.json(parsed, { status: 200 });
+    const parsed = JSON.parse(
+      extractJsonObject(textOutput)
+    ) as SmartOrderResponse & {
+      audit?: unknown;
+      warnings?: string[];
+    };
+
+    const warnings = Array.isArray(parsed.warnings) ? [...parsed.warnings] : [];
+    if (isDocx && docxExtractedText.length >= MAX_DOCX_TEXT_CHARS) {
+      warnings.push(
+        "تم اقتطاع جزء من ملف Word نظراً لطوله؛ راجع الأصناف النهائية قبل الاعتماد."
+      );
+    }
+
+    return NextResponse.json(
+      {
+        ...parsed,
+        warnings,
+        sourceType: isPdf
+          ? "pdf"
+          : isDocx
+            ? "docx"
+            : isImage
+              ? "image"
+              : "text",
+      },
+      { status: 200 }
+    );
   } catch (error) {
     console.error("smart-order error:", error);
     return NextResponse.json(
