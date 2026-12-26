@@ -21,13 +21,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ar" dir="rtl" className="dark">
-      <body
-        className={`${cairo.variable} font-sans antialiased bg-[#07090e] text-zinc-100 selection:bg-emerald-500/30 selection:text-emerald-200`}
-      >
-        {children}
-        <MeerzadAgentWidget />
-      </body>
-    </html>
-  );
-}
+  <html lang="ar" dir="rtl">
+        <body
+          className={`${cairo.variable} font-sans antialiased bg-[#f8f7f4] text-slate-900 selection:bg-orange-500/20 selection:text-orange-950`}
+        >
