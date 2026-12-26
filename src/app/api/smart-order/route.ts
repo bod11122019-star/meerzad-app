@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { inflateRawSync } from "zlib";
 import { SMART_ORDER_SYSTEM_PROMPT } from "@/lib/prompts/smart-order";
-import type { SmartOrderResponse } from "@/types/smart-order";
+import {
+  buildMatchedOrderAndAudit,
+  type CatalogProductLite,
+} from "@/lib/smart-order-matcher";
+import type {
+  ExtractedInvoiceItem,
+  SmartOrderResponse,
+} from "@/types/smart-order";
 
 interface SmartOrderRequestBody {
   prompt?: string;
@@ -12,6 +19,7 @@ interface SmartOrderRequestBody {
   fileBase64?: string;
   mimeType?: string;
   fileName?: string;
+  invoiceSubtotal?: number;
 }
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024; // 8 MB
@@ -162,10 +170,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const isPdf =
-      rawMime === "application/pdf" || fileName.endsWith(".pdf");
-    const isDocx =
-      DOCX_MIME_TYPES.has(rawMime) || fileName.endsWith(".docx");
+    const isPdf = rawMime === "application/pdf" || fileName.endsWith(".pdf");
+    const isDocx = DOCX_MIME_TYPES.has(rawMime) || fileName.endsWith(".docx");
     const isImage =
       ALLOWED_IMAGE_MIME_TYPES.has(rawMime) ||
       /\.(jpe?g|png|webp)$/.test(fileName);
@@ -213,7 +219,7 @@ export async function POST(req: NextRequest) {
     }
 
     const auditInstruction =
-      "دقق الملف المرفق محاسبياً وفنياً: تحقق من وضوح الأرقام، تطابق (الكمية × السعر) إن وجد، ضريبة القيمة المضافة 15%، أي أصناف ناقصة أو غير مقروءة، وأدرج ملاحظات التدقيق والتحذيرات في الحقول المناسبة داخل JSON.";
+      "دقق الملف المرفق محاسبياً وفنياً: استخرج كل الأصناف حتى لو لم تكن في الكتالوج ضمن extractedItems، تحقق من وضوح الأرقام، تطابق (الكمية × السعر) إن وجد، ضريبة القيمة المضافة 15%، أي أصناف ناقصة أو غير مقروءة، وأدرج invoiceSubtotal وملاحظات التدقيق والتحذيرات في الحقول المناسبة داخل JSON.";
 
     const baseText = body.mealsCount
       ? `احسب طلب مطبخ إعاشة لعدد ${body.mealsCount} وجبة (${body.mealType || "أرز ودجاج"}). ${rawPrompt}`
@@ -293,9 +299,32 @@ export async function POST(req: NextRequest) {
     const parsed = JSON.parse(
       extractJsonObject(textOutput)
     ) as SmartOrderResponse & {
-      audit?: unknown;
+      invoiceSubtotal?: number;
       warnings?: string[];
     };
+
+    const rawItems: ExtractedInvoiceItem[] = Array.isArray(parsed.extractedItems)
+      ? parsed.extractedItems
+      : Array.isArray(parsed.items)
+        ? parsed.items.map((item) => ({
+            name: item.name,
+            quantity: item.quantity,
+            unit: item.unit,
+            invoiceUnitPrice: item.price,
+          }))
+        : [];
+
+    // TODO: اربطها بمصدر الكتالوج الفعلي في مشروعك (Supabase أو meerzad-data.ts)
+    const catalog: CatalogProductLite[] = [];
+
+    const matched = buildMatchedOrderAndAudit({
+      extractedItems: rawItems,
+      catalog,
+      invoiceSubtotal:
+        typeof body.invoiceSubtotal === "number"
+          ? body.invoiceSubtotal
+          : parsed.invoiceSubtotal,
+    });
 
     const warnings = Array.isArray(parsed.warnings) ? [...parsed.warnings] : [];
     if (isDocx && docxExtractedText.length >= MAX_DOCX_TEXT_CHARS) {
@@ -307,6 +336,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         ...parsed,
+        items: matched.availableItems.map((i) => ({
+          name: i.catalogName || i.name,
+          quantity: i.quantity,
+          unit: i.unit,
+          price: i.catalogPrice ?? i.invoiceUnitPrice ?? 0,
+        })),
+        extractedItems: rawItems,
+        availableItems: matched.availableItems,
+        unavailableItems: matched.unavailableItems,
+        audit: matched.audit,
+        customerMessage: matched.customerMessage,
         warnings,
         sourceType: isPdf
           ? "pdf"
@@ -320,8 +360,9 @@ export async function POST(req: NextRequest) {
     );
   } catch (error) {
     console.error("smart-order error:", error);
+    const details = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
-      { error: "حدث خطأ أثناء معالجة الطلب الذكي." },
+      { error: "حدث خطأ أثناء معالجة الطلب الذكي.", details },
       { status: 500 }
     );
   }
